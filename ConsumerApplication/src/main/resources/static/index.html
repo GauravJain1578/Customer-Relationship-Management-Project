@@ -1,0 +1,301 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Stock Updates</title>
+    <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/stompjs@2.3.3/lib/stomp.min.js"></script>
+    <style>
+        #stockUpdates li {
+            margin-bottom: 10px;
+        }
+        .stock-info {
+            font-weight: bold;
+        }
+    </style>
+
+</head>
+<body>
+<h2>Real-Time Stock Updates</h2>
+<label>User ID: <input type="text" id="userId" /></label><br/>
+<label>Stock Symbol: <input type="text" id="stockSymbol" /></label><br/>
+<button onclick="subscribeStock()">Subscribe</button>
+<button onclick="unsubscribeStock()">Unsubscribe</button>
+
+<h3>Watchlist</h3>
+<ul id="watchlist"></ul>
+
+<h3>Stock Updates</h3>
+<ul id="stockUpdates"></ul>
+<script>
+    let stompClient = null;
+    let userId = null;
+    const priceTrackers = {};
+
+
+    function connectWebSocket(callback) {
+        const socket = new SockJS('http://localhost:8082/ws');
+        stompClient = Stomp.over(socket);
+
+        stompClient.connect({}, function () {
+            console.log("✅ Connected to WebSocket");
+            if (callback) callback(); // allows deferred subscriptions
+        });
+    }
+    function subscribeToStock(stock) {
+        const destination = `/topic/stocks.${stock}`;
+
+        stompClient.subscribe(destination, function (message) {
+            const data = JSON.parse(message.body);
+
+            console.log("📦 Received update:", data);
+
+            // Show selected values
+            showStockUpdate({
+                stockName: data.symbol,
+                price: data.c,           // current price
+                open: data.o,            // open price
+                high: data.h,            // high price
+                low: data.l,             // low price
+                prevClose: data.pc,      // previous close
+                time: data.t             // UNIX timestamp
+            });
+        });
+
+        console.log("📥 Subscribed to", destination);
+    }
+
+
+    function subscribeStock() {
+        userId = document.getElementById("userId").value;
+        const stock = document.getElementById("stockSymbol").value;
+
+        if (!stompClient || !stompClient.connected) {
+            // Connect first, then subscribe
+            connectWebSocket(() => {
+                subscribeToStock(stock);
+            });
+        } else {
+            subscribeToStock(stock);
+        }
+
+        fetch(`http://localhost:8082/api/watchlist/${userId}/subscribe/${stock}`, { method: 'POST' })
+            .then(() => {
+                alert(`Subscribed to ${stock}`);
+                refreshWatchlist();
+            });
+    }
+
+    function unsubscribeStock() {
+        userId = document.getElementById("userId").value;
+        const stock = document.getElementById("stockSymbol").value;
+
+        fetch(`http://localhost:8082/api/watchlist/${userId}/unsubscribe/${stock}`, { method: 'DELETE' })
+            .then(() => {
+                alert(`Unsubscribed from ${stock}`);
+                refreshWatchlist();
+            });
+    }
+
+    function refreshWatchlist() {
+        userId = document.getElementById("userId").value;
+
+        fetch(`http://localhost:8082/api/watchlist/${userId}`)
+            .then(response => response.json())
+            .then(data => {
+                const ul = document.getElementById("watchlist");
+                ul.innerHTML = '';
+                data.forEach(stock => {
+                    const li = document.createElement("li");
+                    li.innerText = stock;
+                    ul.appendChild(li);
+                });
+            });
+    }
+    function openTrackerForm(stock) {
+        const trackerPrice = prompt(`Enter target price for ${stock}`);
+        if (!trackerPrice) return;
+
+        const condition = prompt("Track when price is '>= target' or '<= target'? (Type >= or <=)");
+        if (!['>=', '<='].includes(condition)) {
+            alert("Invalid condition. Use >= or <=");
+            return;
+        }
+
+        if (!priceTrackers[stock]) priceTrackers[stock] = [];
+
+        priceTrackers[stock].push({
+            target: parseFloat(trackerPrice),
+            condition: condition
+        });
+
+        refreshTrackersUI();
+    }
+    function refreshTrackersUI() {
+        const ul = document.getElementById("trackersList");
+        ul.innerHTML = '';
+
+        for (const stock in priceTrackers) {
+            priceTrackers[stock].forEach((tracker, index) => {
+                const li = document.createElement("li");
+                li.textContent = `${stock} ${tracker.condition} ${tracker.target}`;
+                ul.appendChild(li);
+            });
+        }
+    }
+    function checkAndAlertTrackers(stock, currentPrice) {
+        if (!priceTrackers[stock]) return;
+
+        priceTrackers[stock] = priceTrackers[stock].filter(tracker => {
+            const conditionMet =
+                tracker.condition === ">=" && currentPrice >= tracker.target ||
+                tracker.condition === "<=" && currentPrice <= tracker.target;
+
+            if (conditionMet) {
+                alert(`🎯 Target hit for ${stock}: ${currentPrice} (${tracker.condition} ${tracker.target})`);
+                return false; // remove tracker
+            }
+
+            return true; // keep
+        });
+
+        refreshTrackersUI();
+    }
+
+    // function subscribeToStock(stock) {
+    //     const destination = `/topic/stocks.${stock}`;
+    //
+    //     stompClient.subscribe(destination, function (message) {
+    //         console.log("📦 Raw message body:", message.body);
+    //
+    //         let data;
+    //         try {
+    //             data = JSON.parse(message.body);
+    //         } catch (e) {
+    //             console.error("❌ Failed to parse JSON:", e);
+    //             return;
+    //         }
+    //
+    //         // Try to guess field names if backend uses different naming
+    //         const stockName = data.symbol || data.stock || stock;
+    //         const price     = data.c || data.price || data.last || data.currentPrice;
+    //         const open      = data.o || data.open || data.openPrice;
+    //         const high      = data.h || data.high;
+    //         const low       = data.l || data.low;
+    //         const prevClose = data.pc || data.prevClose || data.previousClose;
+    //         const time      = data.t || data.time || Math.floor(Date.now() / 1000);
+    //
+    //         // Log resolved fields for debugging
+    //         console.log(`✅ Parsed: ${stockName} | Price=${price} | Open=${open} | High=${high} | Low=${low} | PrevClose=${prevClose} | Time=${time}`);
+    //
+    //         showStockUpdate({
+    //             stockName,
+    //             price,
+    //             open,
+    //             high,
+    //             low,
+    //             prevClose,
+    //             time
+    //         });
+    //     });
+    //
+    //     console.log("📥 Subscribed to", destination);
+    // }
+
+
+    const stockUpdatesUl = document.getElementById("stockUpdates");
+    function showStockUpdate({ stockName, price, open, high, low, prevClose, time }) {
+        console.log(stockName)
+        const readableTime = new Date(time * 1000).toLocaleTimeString();
+        const message = `${stockName} | Price: ${price} | Open: ${open} | High: ${high} | Low: ${low} | Prev Close: ${prevClose} | Time: ${readableTime}`;
+
+        let existingLi = document.getElementById(`stock-${stockName}`);
+
+        if (existingLi) {
+            existingLi.querySelector(".stock-info").textContent = message;
+        } else {
+            const li = document.createElement("li");
+            li.id = `stock-${stockName}`;
+
+            const info = document.createElement("div");
+            info.className = "stock-info";
+            info.textContent = message;
+
+            const button = document.createElement("button");
+            button.textContent = "📈 Add Price Tracker";
+            button.onclick = () => openTrackerForm(stockName);
+
+            li.appendChild(info);
+            li.appendChild(button);
+            stockUpdatesUl.appendChild(li);
+        }
+
+        checkAndAlertTrackers(stockName, price);
+    }
+
+
+
+    // function showStockUpdate({ stockName, price, open, high, low, prevClose, time }) {
+    //     const readableTime = new Date(time * 1000).toLocaleTimeString();
+    //     const message = `${stockName} | Price: ${price} | Open: ${open} | High: ${high} | Low: ${low} | Prev Close: ${prevClose} | Time: ${readableTime}`;
+    //
+    //     // Check if the <li> for this stock already exists
+    //     let existingLi = document.getElementById(`stock-${stockName}`);
+    //
+    //     if (existingLi) {
+    //         // Update the existing <li>
+    //         existingLi.textContent = message;
+    //     } else {
+    //         // Create a new <li> for this stock
+    //         const li = document.createElement("li");
+    //         li.id = `stock-${stockName}`;
+    //         li.textContent = message;
+    //         stockUpdatesUl.appendChild(li);
+    //     }
+    // }
+
+
+    window.onload = function () {
+        connectWebSocket(); // optional preload
+    };
+</script>
+
+<div id="trackersSection">
+    <h3>Price Trackers</h3>
+    <ul id="trackersList"></ul>
+</div>
+
+
+<!-- Your script block with STOMP logic goes here -->
+</body>
+</html>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

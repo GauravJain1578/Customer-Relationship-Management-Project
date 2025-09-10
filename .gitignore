@@ -1,0 +1,31 @@
+# ---- Maven ----
+target/
+!.mvn/wrapper/maven-wrapper.jar
+.mvn/wrapper/maven-wrapper.properties
+mvnw
+mvnw.cmd
+
+# ---- IntelliJ IDEA ----
+.idea/
+*.iml
+*.iws
+*.ipr
+out/
+
+# ---- Logs ----
+*.log
+logs/
+*.out
+
+# ---- OS Files ----
+.DS_Store
+Thumbs.db
+
+# ---- Spring Boot ----
+# Exclude generated application config, if any
+application-*.yml
+application-*.properties
+
+# ---- Build ----
+build/
+bin/
